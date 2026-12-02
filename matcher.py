@@ -33,6 +33,56 @@ def clean_text(value: Any) -> str:
     return re.sub(r"\s+", " ", text.replace("\xa0", " ").replace("\u200b", "")).strip()
 
 
+def clean_lines(value: Any) -> str:
+    """셀 안 줄바꿈은 살리고, 줄마다 공백만 정리한다."""
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    text = unicodedata.normalize("NFKC", str(value)).replace("\r\n", "\n").replace("\r", "\n")
+    lines = [clean_text(line) for line in text.split("\n")]
+    return "\n".join(line for line in lines if line)
+
+
+def split_codes(value: Any) -> str:
+    """품번은 공백·쉼표·슬래시로 이어져 있어도 한 줄에 하나씩 쓴다."""
+    codes = [code for code in re.split(r"[\s,/]+", clean_lines(value)) if code]
+    return "\n".join(codes)
+
+
+def split_items(value: Any, code_count: int) -> str:
+    """품목을 한 줄에 하나씩 쓴다.
+
+    셀에 줄바꿈이 있으면 그대로 쓰고, 한 줄로 붙어 있으면
+    첫 낱말이 다시 나오는 자리(예: '퓨어 라인 … 퓨어 라인 …')에서 나눈다.
+    나눈 개수가 품번 개수와 같을 때만 나누고, 아니면 원래대로 둔다.
+    """
+    text = clean_lines(value)
+    if "\n" in text or code_count < 2:
+        return text
+    tokens = text.split(" ")
+    starts = [0] + [i for i in range(1, len(tokens)) if tokens[i] == tokens[0]]
+    if len(starts) != code_count:
+        return text
+    parts = [" ".join(tokens[a:b]) for a, b in zip(starts, starts[1:] + [len(tokens)])]
+    return "\n".join(parts)
+
+
+def write_multiline(sheet, row: int, col: int, text: str) -> None:
+    """줄바꿈 값을 쓰고 셀 줄바꿈 표시를 켠 뒤, 줄 수에 맞게 행 높이를 늘린다."""
+    cell = sheet.cell(row, col)
+    cell.value = text
+    if "\n" not in text:
+        return
+    alignment = copy(cell.alignment)
+    alignment.wrap_text = True
+    if not alignment.vertical:
+        alignment.vertical = "center"
+    cell.alignment = alignment
+    needed = 16.5 * (text.count("\n") + 1) + 4
+    current = sheet.row_dimensions[row].height or 0
+    if current < needed:
+        sheet.row_dimensions[row].height = needed
+
+
 def clean_key(value: Any) -> str:
     return re.sub(r"[^가-힣a-z0-9]", "", clean_text(value).lower())
 
@@ -310,10 +360,12 @@ def fill_template(template_bytes: bytes, target_month: int, deals: list[DealSale
             sheet.cell(insert_row, columns["셀러 링크"]).value = clean_text(calendar["셀러 링크"])
         if columns["팔로워"]:
             sheet.cell(insert_row, columns["팔로워"]).value = clean_text(calendar["팔로워"])
+        codes = split_codes(calendar["품번"])
+        code_count = len(codes.split("\n")) if codes else 0
         if columns["품번"]:
-            sheet.cell(insert_row, columns["품번"]).value = clean_text(calendar["품번"])
+            write_multiline(sheet, insert_row, columns["품번"], codes)
         if columns["품목"]:
-            sheet.cell(insert_row, columns["품목"]).value = clean_text(calendar["품목"])
+            write_multiline(sheet, insert_row, columns["품목"], split_items(calendar["품목"], code_count))
         if columns["딜명"]:
             sheet.cell(insert_row, columns["딜명"]).value = cal_item
         if columns["비고"]:
@@ -322,6 +374,24 @@ def fill_template(template_bytes: bytes, target_month: int, deals: list[DealSale
         calendar_added_rows.add(insert_row)
         style_row = insert_row
         insert_row += 1
+    # 선택 월의 행은 품번·품목이 여러 개면 한 줄에 하나씩 보이게 정리한다.
+    for row_number in target_rows:
+        if row_number in calendar_added_rows:
+            continue
+        code_count = 0
+        if columns["품번"]:
+            raw_codes = sheet.cell(row_number, columns["품번"]).value
+            if raw_codes is not None and not isinstance(raw_codes, (int, float)):
+                codes = split_codes(raw_codes)
+                code_count = len(codes.split("\n")) if codes else 0
+                if code_count >= 2:
+                    write_multiline(sheet, row_number, columns["품번"], codes)
+        if columns["품목"] and code_count >= 2:
+            raw_item = sheet.cell(row_number, columns["품목"]).value
+            if isinstance(raw_item, str):
+                items = split_items(raw_item, code_count)
+                if "\n" in items:
+                    write_multiline(sheet, row_number, columns["품목"], items)
     historical_vendors: dict[str, str] = {}
     for row in range(header_row + 1, sheet.max_row + 1):
         seller_value = clean_text(sheet.cell(row, columns["셀러"]).value)
