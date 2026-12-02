@@ -7,27 +7,27 @@ from zoneinfo import ZoneInfo
 import streamlit as st
 
 from matcher import process_files
+from mooas_theme import apply_mooas_theme
 
 
 APP_VERSION = "5.2.0"
-st.set_page_config(page_title="무아스 공동구매 매출 자동 정리", page_icon="📊", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="무아스 공동구매 매출 자동 정리", page_icon="assets/favicon.png", layout="wide", initial_sidebar_state="expanded")
+apply_mooas_theme("업무 자동화 도구")
 st.markdown("""
 <style>
-  .block-container {padding-top:2rem;padding-bottom:4rem;}
   [data-testid="stSidebar"] {min-width:280px;max-width:280px;}
-  .subtitle {color:#667085;margin-bottom:1.2rem;}
+  .subtitle {color:#716D67;font-size:15px;line-height:24px;margin:-4px 0 32px;}
+  .side-foot {color:#8A8782;font-size:12px;line-height:1.7;letter-spacing:0;}
 </style>
 """, unsafe_allow_html=True)
 
 with st.sidebar:
-    st.title("🛠️ 업무 자동화 도구")
-    st.radio("메뉴 선택", ["📊 공동구매 매출 정리"], index=0)
+    st.radio("메뉴 선택", ["공동구매 매출 정리"], index=0)
     st.divider()
     st.caption(f"v{APP_VERSION} · 마감 정리 · 중간 매출 확인")
-    st.markdown("---")
-    st.markdown('<div style="text-align:center;color:#98A2B3;font-size:12px;line-height:1.7">© 2026 Developed by MINJEEWON<br>MOOAS Sales Automation</div>', unsafe_allow_html=True)
+    st.markdown('<div class="side-foot">© 2026 Developed by MINJEEWON<br>MOOAS Sales Automation</div>', unsafe_allow_html=True)
 
-st.title("📊 무아스 공동구매 매출 자동 정리")
+st.title("무아스 공동구매 매출 자동 정리")
 st.markdown('<div class="subtitle">마감용 원본 3개 또는 중간 확인용 요약표 1개로 공동구매 누적 리스트에 매출을 입력합니다.</div>', unsafe_allow_html=True)
 
 month_options = [f"{month}월" for month in range(1, 13)]
@@ -115,7 +115,7 @@ metric1, metric2, metric3, metric4 = st.columns(4)
 metric1.metric("판매금액 입력", f"{auto_count:,}건")
 metric2.metric("캘린더 일정 추가", f"{added_count:,}건")
 metric3.metric("지정 밴더 공란", f"{excluded_count:,}건")
-metric4.metric("입력 매출 합계", f"{input_total:,.0f}")
+metric4.metric("입력 매출 합계", f"{input_total:,.0f}원")
 
 result_tab, order_tab, file_tab = st.tabs(["결과 확인", "상품별 정상금액" if intermediate else "주문번호 매칭", "인식한 파일"])
 with result_tab:
@@ -127,7 +127,7 @@ with file_tab:
         st.write(f"✓ {label}")
 
 st.download_button(
-    "📥 매출 입력 완료 파일 다운로드", data=excel_bytes,
+    "매출 입력 완료 파일 다운로드", data=excel_bytes, type="primary", icon=":material/download:",
     file_name=f"무아스_공동구매_리스트_{target_year}년_{target_month}월_매출입력완료.xlsx",
     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     use_container_width=True, key=f"download_{signature}"
