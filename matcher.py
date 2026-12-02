@@ -66,6 +66,44 @@ def split_items(value: Any, code_count: int) -> str:
     return "\n".join(parts)
 
 
+PRODUCT_NAMES_FILE = Path(__file__).with_name("product_names.csv")
+_product_names: dict[str, str] | None = None
+
+
+def product_names() -> dict[str, str]:
+    """무아스 품번 → 품목명 (product_names.csv, 무아스 재고관리 시스템에서 뽑은 목록)."""
+    global _product_names
+    if _product_names is None:
+        try:
+            table = pd.read_csv(PRODUCT_NAMES_FILE, dtype=str, encoding="utf-8-sig").fillna("")
+            _product_names = {clean_text(code): clean_text(name) for code, name in zip(table["품번"], table["품목명"]) if clean_text(code)}
+        except Exception:
+            _product_names = {}
+    return _product_names
+
+
+def items_for_codes(codes_text: str, raw_item: Any) -> str:
+    """품번마다 무아스 품목명을 한 줄씩 쓴다.
+
+    목록에 없는 품번은 원래 품목을 나눈 조각으로 채우고, 그것도 없으면 그 줄은 뺀다.
+    목록에서 하나도 못 찾으면 원래 품목(줄바꿈 정리만)을 그대로 쓴다.
+    """
+    codes = [code for code in codes_text.split("\n") if code]
+    fallback = split_items(raw_item, len(codes))
+    if not codes:
+        return fallback
+    names = product_names()
+    if not any(code in names for code in codes):
+        return fallback
+    pieces = fallback.split("\n") if fallback.count("\n") + 1 == len(codes) else []
+    lines = []
+    for index, code in enumerate(codes):
+        name = names.get(code) or (pieces[index] if pieces else "")
+        if name and name not in lines:
+            lines.append(name)
+    return "\n".join(lines) if lines else fallback
+
+
 def write_multiline(sheet, row: int, col: int, text: str) -> None:
     """줄바꿈 값을 쓰고 셀 줄바꿈 표시를 켠 뒤, 줄 수에 맞게 행 높이를 늘린다."""
     cell = sheet.cell(row, col)
@@ -374,24 +412,6 @@ def fill_template(template_bytes: bytes, target_month: int, deals: list[DealSale
         calendar_added_rows.add(insert_row)
         style_row = insert_row
         insert_row += 1
-    # 선택 월의 행은 품번·품목이 여러 개면 한 줄에 하나씩 보이게 정리한다.
-    for row_number in target_rows:
-        if row_number in calendar_added_rows:
-            continue
-        code_count = 0
-        if columns["품번"]:
-            raw_codes = sheet.cell(row_number, columns["품번"]).value
-            if raw_codes is not None and not isinstance(raw_codes, (int, float)):
-                codes = split_codes(raw_codes)
-                code_count = len(codes.split("\n")) if codes else 0
-                if code_count >= 2:
-                    write_multiline(sheet, row_number, columns["품번"], codes)
-        if columns["품목"] and code_count >= 2:
-            raw_item = sheet.cell(row_number, columns["품목"]).value
-            if isinstance(raw_item, str):
-                items = split_items(raw_item, code_count)
-                if "\n" in items:
-                    write_multiline(sheet, row_number, columns["품목"], items)
     historical_vendors: dict[str, str] = {}
     for row in range(header_row + 1, sheet.max_row + 1):
         seller_value = clean_text(sheet.cell(row, columns["셀러"]).value)
@@ -464,6 +484,25 @@ def fill_template(template_bytes: bytes, target_month: int, deals: list[DealSale
         {"셀러": deal.seller, "공구명": deal.item, "판매금액": deal.amount, "주문수": deal.order_count, "확인사항": "선택 월의 결과 양식에서 매칭되지 않음" if intermediate else "당월 캘린더 일정 없음"}
         for deal_index, deal in enumerate(deals) if deal_index not in used
     ])
+    # 매칭이 끝난 뒤, 선택 월 행의 품번·품목을 한 줄에 하나씩 정리한다(품목은 무아스 품목명으로).
+    for row_number in target_rows:
+        if not columns["품번"]:
+            continue
+        raw_codes = sheet.cell(row_number, columns["품번"]).value
+        if raw_codes is None:
+            continue
+        if isinstance(raw_codes, float) and raw_codes.is_integer():
+            raw_codes = int(raw_codes)
+        codes = split_codes(raw_codes)
+        if not codes:
+            continue
+        if "\n" in codes and isinstance(raw_codes, str):
+            write_multiline(sheet, row_number, columns["품번"], codes)
+        if columns["품목"]:
+            raw_item = sheet.cell(row_number, columns["품목"]).value
+            items = items_for_codes(codes, raw_item)
+            if items and items != clean_lines(raw_item):
+                write_multiline(sheet, row_number, columns["품목"], items)
     add_dataframe_sheet(workbook, "매칭결과", result_df)
     add_dataframe_sheet(workbook, "상품별정상금액" if intermediate else "주문번호매칭", audit_df)
     add_dataframe_sheet(workbook, "캘린더에없는매출", unmatched_deals)
